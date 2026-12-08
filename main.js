@@ -1,231 +1,246 @@
 (function () {
   var d = document;
   var root = d.documentElement;
-  var motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-  function reduced() {
-    return root.dataset.reduce === "true" || motion.matches;
-  }
+  function $(sel, ctx) { return (ctx || d).querySelector(sel); }
+  function $all(sel, ctx) { return Array.prototype.slice.call((ctx || d).querySelectorAll(sel)); }
 
   try {
-    var themeBtn = d.querySelector(".theme");
+    var themeBtn = $(".theme");
+    var themeMeta = $('meta[name="theme-color"]');
+    function syncTheme() {
+      var dark = root.dataset.theme === "dark";
+      if (themeBtn) {
+        themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
+        themeBtn.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+      }
+      if (themeMeta) themeMeta.setAttribute("content", dark ? "#141311" : "#f3efe6");
+    }
+    syncTheme();
     if (themeBtn) {
-      themeBtn.setAttribute("aria-pressed", root.dataset.theme === "dark" ? "true" : "false");
       themeBtn.addEventListener("click", function () {
         var next = root.dataset.theme === "dark" ? "light" : "dark";
         root.dataset.theme = next;
-        themeBtn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
         try { localStorage.setItem("theme", next); } catch (e) {}
+        syncTheme();
       });
     }
   } catch (e) {}
 
   try {
-    var header = d.querySelector(".site-header");
-    var progress = d.querySelector(".progress");
-    var ticking = false;
+    var header = $(".site-header");
     function onScroll() {
-      var y = window.scrollY;
-      var max = root.scrollHeight - window.innerHeight;
-      if (header) header.classList.toggle("scrolled", y > 8);
-      if (progress) progress.style.transform = "scaleX(" + (max > 0 ? y / max : 0) + ")";
-      ticking = false;
+      if (header) header.classList.toggle("scrolled", window.scrollY > 8);
     }
-    window.addEventListener("scroll", function () {
-      if (!ticking) {
-        ticking = true;
-        requestAnimationFrame(onScroll);
-      }
-    }, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
   } catch (e) {}
 
   try {
-    var reveal = d.querySelectorAll(".rv");
-    function showInView(el) {
-      var rect = el.getBoundingClientRect();
-      if (rect.bottom > 0 && rect.top < window.innerHeight) el.classList.add("in");
+    var nav = $("#site-nav");
+    var menuBtn = $(".menu-btn");
+    function setMenu(open) {
+      if (!nav || !menuBtn) return;
+      nav.classList.toggle("is-open", open);
+      menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
     }
-    if (reduced() || !("IntersectionObserver" in window)) {
-      reveal.forEach(function (el) { el.classList.add("in"); });
-    } else {
-      reveal.forEach(showInView);
-      var io = new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          var cl = entry.target.classList;
-          if (entry.isIntersecting) {
-            cl.remove("out");
-            cl.add("in");
-          } else if (cl.contains("in")) {
-            cl.remove("in");
-            cl.add("out");
-          }
-        });
-      }, { rootMargin: "0px 0px -6% 0px", threshold: 0 });
-      reveal.forEach(function (el) { io.observe(el); });
+    if (menuBtn && nav) {
+      menuBtn.addEventListener("click", function () {
+        var open = !nav.classList.contains("is-open");
+        setMenu(open);
+        menuBtn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+      });
+      nav.addEventListener("click", function (event) {
+        if (event.target.closest("a")) setMenu(false);
+      });
+      d.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") setMenu(false);
+      });
     }
   } catch (e) {}
 
   try {
-    var sections = d.querySelectorAll("main section[id]");
     var spy = {};
-    d.querySelectorAll('nav a[href^="/#"]').forEach(function (a) {
-      spy[a.getAttribute("href").slice(2)] = a;
+    $all('.site-nav a[href*="#"]').forEach(function (a) {
+      var href = a.getAttribute("href");
+      var id = href.slice(href.indexOf("#") + 1);
+      if (id) spy[id] = a;
     });
-    if (sections.length && ("IntersectionObserver" in window)) {
+    var sections = Object.keys(spy).map(function (id) { return d.getElementById(id); }).filter(Boolean);
+    if (sections.length && "IntersectionObserver" in window) {
       var so = new IntersectionObserver(function (entries) {
         entries.forEach(function (entry) {
-          var link = spy[entry.target.id];
-          if (!link || !entry.isIntersecting) return;
+          if (!entry.isIntersecting) return;
           Object.keys(spy).forEach(function (key) { spy[key].classList.remove("active"); });
-          link.classList.add("active");
+          if (spy[entry.target.id]) spy[entry.target.id].classList.add("active");
         });
-      }, { rootMargin: "-45% 0px -50% 0px" });
+      }, { rootMargin: "-40% 0px -50% 0px" });
       sections.forEach(function (section) { so.observe(section); });
     }
   } catch (e) {}
 
   try {
-    var rot = d.querySelector(".rot");
-    var text = rot && rot.querySelector(".rot-text");
-    var phrases = rot ? Array.prototype.map.call(rot.querySelectorAll(".rot-phrase"), function (node) {
-      return node.textContent;
-    }) : [];
-    var pauseBtn = d.querySelector(".rot-ctrl");
-    var timer = 0;
-    var index = 0;
-    var count = phrases.length ? phrases[0].length : 0;
-    var mode = "hold";
-    var paused = false;
-
-    function stop() {
-      if (timer) {
-        clearTimeout(timer);
-        timer = 0;
-      }
-    }
-
-    function show(value) {
-      if (text) text.textContent = value;
-    }
-
-    function step() {
-      if (reduced() || paused || !text || !phrases.length) return;
-      var phrase = phrases[index];
-      if (mode === "hold") {
-        mode = "delete";
-        count = phrase.length;
-        show(phrase);
-        timer = setTimeout(step, 34);
-        return;
-      }
-      if (mode === "delete") {
-        count = Math.max(0, count - 1);
-        show(phrase.slice(0, count));
-        if (count === 0) {
-          index = (index + 1) % phrases.length;
-          mode = "type";
-          timer = setTimeout(step, 320);
-        } else {
-          timer = setTimeout(step, 34);
-        }
-        return;
-      }
-      phrase = phrases[index];
-      count = Math.min(phrase.length, count + 1);
-      show(phrase.slice(0, count));
-      if (count >= phrase.length) {
-        mode = "hold";
-        timer = setTimeout(step, 1800);
-      } else {
-        timer = setTimeout(step, 62);
-      }
-    }
-
-    function arm() {
-      stop();
-      if (reduced() || paused || !text || !phrases.length) return;
-      mode = "hold";
-      count = phrases[index].length;
-      show(phrases[index]);
-      timer = setTimeout(step, 1800);
-    }
-
-    if (pauseBtn && phrases.length) {
-      pauseBtn.addEventListener("click", function () {
-        paused = !paused;
-        pauseBtn.setAttribute("aria-pressed", paused ? "true" : "false");
-        pauseBtn.textContent = paused ? "Resume" : "Pause";
-        pauseBtn.setAttribute("aria-label", paused ? "Resume rotating phrases" : "Pause rotating phrases");
-        if (paused) {
-          stop();
-          show(phrases[index]);
-          if (rot) rot.classList.add("is-paused");
-        } else if (rot) {
-          rot.classList.remove("is-paused");
-          arm();
-        }
-      });
-    }
-
-    if (motion.addEventListener) {
-      motion.addEventListener("change", function () {
-        if (motion.matches) {
-          root.dataset.reduce = "true";
-          stop();
-          paused = false;
-          if (rot) rot.classList.remove("is-paused");
-        } else {
-          delete root.dataset.reduce;
-          paused = false;
-          if (pauseBtn) {
-            pauseBtn.setAttribute("aria-pressed", "false");
-            pauseBtn.textContent = "Pause";
-            pauseBtn.setAttribute("aria-label", "Pause rotating phrases");
-          }
-          if (rot) rot.classList.remove("is-paused");
-          index = 0;
-          count = phrases.length ? phrases[0].length : 0;
-          arm();
-        }
-      });
-    }
-
-    d.addEventListener("visibilitychange", function () {
-      if (reduced()) return;
-      if (d.hidden) {
-        stop();
-        return;
-      }
-      if (!paused) arm();
+    $all('a[target="_blank"]').forEach(function (a) {
+      if (a.querySelector(".visually-hidden")) return;
+      var note = d.createElement("span");
+      note.className = "visually-hidden";
+      note.textContent = " (opens in a new tab)";
+      a.appendChild(note);
     });
-
-    if (!reduced()) arm();
   } catch (e) {}
 
   try {
-    var embedBtn = d.getElementById("load-embeds");
-    if (embedBtn) {
-      embedBtn.addEventListener("click", function () {
-        var note = d.getElementById("embed-status");
-        if (d.getElementById("twitter-wjs")) return;
-        var script = d.createElement("script");
-        script.id = "twitter-wjs";
-        script.async = true;
-        script.src = "https://platform.twitter.com/widgets.js";
-        script.onload = function () {
-          if (note) note.textContent = "Embedded posts were requested from X. If a post does not appear, use the link in that quote.";
-        };
-        script.onerror = function () {
-          if (note) note.textContent = "Embedded posts could not be loaded. The text and links above still open each post on X.";
-          embedBtn.disabled = false;
-          embedBtn.textContent = "Load embedded posts";
-        };
-        d.body.appendChild(script);
-        embedBtn.disabled = true;
-        embedBtn.textContent = "Loading embeds…";
-        if (note) note.textContent = "Loading embedded posts from X. The quotes above stay if an embed does not appear.";
+    var filters = $all(".filter");
+    filters.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var group = btn.getAttribute("data-filter");
+        filters.forEach(function (other) {
+          var on = other === btn;
+          other.classList.toggle("is-on", on);
+          other.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        $all("[data-group]").forEach(function (el) {
+          var hide = group !== "all" && el.getAttribute("data-group") !== group;
+          el.classList.toggle("is-hidden", hide);
+        });
       });
+    });
+  } catch (e) {}
+
+  try {
+    $all(".more-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var role = btn.closest(".role");
+        var open = role.classList.toggle("is-open");
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        btn.textContent = open ? "Show less" : "Show more";
+      });
+    });
+  } catch (e) {}
+
+  try {
+    var calHost = $("#gh-cal");
+    var range = $("#gh-range");
+    var summary = $("#gh-summary");
+    if (!calHost) return;
+    var user = "monishvnsn";
+    fetch("https://github-contributions-api.jogruber.de/v4/" + user)
+      .then(function (res) {
+        if (!res.ok) throw new Error("status " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        var days = (data.contributions || []).slice().sort(function (a, b) {
+          return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+        });
+        if (!days.length) throw new Error("empty");
+        var years = Object.keys(data.total || {}).map(Number).filter(function (y) { return !isNaN(y); });
+        years.sort(function (a, b) { return b - a; });
+        if (range) {
+          years.forEach(function (year) {
+            var opt = d.createElement("option");
+            opt.value = String(year);
+            opt.textContent = String(year);
+            range.appendChild(opt);
+          });
+          range.disabled = false;
+          range.addEventListener("change", function () { draw(range.value); });
+        }
+        draw(range ? range.value : "last");
+
+        function draw(mode) {
+          var list = select(days, mode);
+          var total = list.reduce(function (sum, day) { return sum + (day.count || 0); }, 0);
+          var label = mode === "last" ? "the last year" : mode;
+          var noun = total === 1 ? "contribution" : "contributions";
+          var text = total + " " + noun + " in " + label;
+          if (summary) summary.textContent = text;
+          calHost.innerHTML = calendarHtml(list);
+          calHost.setAttribute("aria-label", text + " on GitHub");
+          var scroller = calHost.querySelector(".cal-scroll");
+          if (scroller) {
+            requestAnimationFrame(function () {
+              if (scroller.scrollWidth > scroller.clientWidth + 8) {
+                scroller.scrollLeft = scroller.scrollWidth;
+              }
+            });
+          }
+        }
+      })
+      .catch(function () {
+        calHost.innerHTML = '<p class="gh-status">The contribution graph could not be loaded. <a href="https://github.com/monishvnsn">View the GitHub profile</a>.</p>';
+        if (summary) summary.textContent = "";
+      });
+
+    function select(days, mode) {
+      if (mode !== "last") {
+        return days.filter(function (day) { return day.date.indexOf(mode + "-") === 0; });
+      }
+      var end = days[days.length - 1].date;
+      var start = shift(end, -364);
+      return days.filter(function (day) { return day.date >= start && day.date <= end; });
+    }
+
+    function shift(iso, delta) {
+      var parts = iso.split("-");
+      var date = new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])));
+      date.setUTCDate(date.getUTCDate() + delta);
+      return date.toISOString().slice(0, 10);
+    }
+
+    function weekday(iso) {
+      var parts = iso.split("-");
+      return new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))).getUTCDay();
+    }
+
+    function pretty(iso, count) {
+      var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var parts = iso.split("-");
+      var when = months[Number(parts[1]) - 1] + " " + Number(parts[2]) + ", " + parts[0];
+      if (!count) return when + ": no contributions";
+      if (count === 1) return when + ": 1 contribution";
+      return when + ": " + count + " contributions";
+    }
+
+    function calendarHtml(list) {
+      if (!list.length) return '<p class="gh-status">No public contributions in this range.</p>';
+      var cells = [];
+      var pad = weekday(list[0].date);
+      for (var i = 0; i < pad; i++) cells.push(null);
+      list.forEach(function (day) { cells.push(day); });
+      while (cells.length % 7) cells.push(null);
+      var weeks = [];
+      for (var c = 0; c < cells.length; c += 7) weeks.push(cells.slice(c, c + 7));
+      var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var monthRow = "";
+      var seen = "";
+      weeks.forEach(function (week) {
+        var first = week.filter(Boolean)[0];
+        var key = first ? first.date.slice(0, 7) : "";
+        var name = "";
+        if (key && key !== seen) {
+          name = months[Number(key.slice(5)) - 1];
+          seen = key;
+        }
+        monthRow += '<span class="mlabel">' + name + "</span>";
+      });
+      var weekHtml = weeks.map(function (week) {
+        var inner = week.map(function (day) {
+          if (!day) return '<span class="cell empty"></span>';
+          var level = String(day.level == null ? 0 : day.level);
+          return '<span class="cell" data-level="' + level + '" title="' + pretty(day.date, day.count || 0) + '"></span>';
+        }).join("");
+        return '<div class="week">' + inner + "</div>";
+      }).join("");
+      return (
+        '<div class="cal-scroll">' +
+          '<div class="months">' + monthRow + "</div>" +
+          '<div class="cal-body">' +
+            '<div class="dows" aria-hidden="true"><span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span></div>' +
+            '<div class="weeks">' + weekHtml + "</div>" +
+          "</div>" +
+        "</div>"
+      );
     }
   } catch (e) {}
 })();
